@@ -2,11 +2,11 @@ name: Track NMIXX Sales
 
 on:
   schedule:
-    - cron: '*/5 * * * *'  # 每 5 分鐘執行一次
-  workflow_dispatch:       # 允許你隨時手動按按鈕測試
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
 
 permissions:
-  contents: write          # 允許腳本把 CSV 檔案存回這個倉庫
+  contents: write
 
 jobs:
   track:
@@ -23,7 +23,7 @@ jobs:
       - name: Install requests
         run: pip install requests
 
-      - - name: Run tracker
+      - name: Run tracker
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python tracker.py
