@@ -68,13 +68,19 @@ def fetch_and_log(last_sold):
 
 def main():
     last_sold = get_last_recorded_sales()
+    latest_sold = last_sold
     for i in range(16):
         try:
-            last_sold = fetch_and_log(last_sold)
+            latest_sold = fetch_and_log(last_sold)
+            last_sold = latest_sold
         except Exception as e:
             print(f"抓取失敗: {e}")
         if i < 15:
             time.sleep(15)
+    
+    # 跑完 4 分鐘後，就算沒新單也發一次目前總數報平安
+    now_str = get_taiwan_time()
+    send_discord_notify(f"ℹ️ **定時回報**\n時間：`{now_str}`\n目前總銷量：**{latest_sold} 張**（這段期間無變化）")
 
 if __name__ == "__main__":
     main()
