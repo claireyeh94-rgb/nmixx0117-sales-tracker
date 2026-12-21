@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 from flask import Flask
 
+TITLE = "NMIXX 團簽"
 path = "應募-270117-nmixx-6th-ep-strange-muse-專輯發行紀念簽名會-in-taipei.json"
 API_URL = f"https://www.kmonstar.com.tw/products/{quote(path)}"
 DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL")
@@ -17,7 +18,11 @@ HEADERS = {
 }
 
 app = Flask(__name__)
-current_status = {"total_sold": 0, "last_check": "尚未開始"}
+current_status = {"total_sold": 0, "last_check": "尚未開始", "last_error": "無"}
+
+def log(msg):
+    # 強制 flush=True，確保 Render Logs 立刻顯示不緩衝
+    print(msg, flush=True)
 
 def get_taiwan_time():
     tz = timezone(timedelta(hours=8))
@@ -25,62 +30,72 @@ def get_taiwan_time():
 
 def send_discord_notify(message):
     if not DISCORD_WEBHOOK:
-        print("未設定 DISCORD_WEBHOOK_URL，略過發送通知。")
+        log("[警告] 未設定 DISCORD_WEBHOOK_URL，略過發送通知。")
         return
     try:
-        requests.post(DISCORD_WEBHOOK, json={"content": message}, timeout=10)
+        r = requests.post(DISCORD_WEBHOOK, json={"content": message}, timeout=10)
+        log(f"[Discord] 狀態碼: {r.status_code}")
     except Exception as e:
-        print(f"Discord 通知發送失敗: {e}")
+        log(f"[Discord 錯誤] {e}")
 
 def monitor_loop():
     last_sold = None
+    log(f"[{get_taiwan_time()}] 背景監控執行緒已啟動，準備抓取: {API_URL}")
     while True:
+        now_str = get_taiwan_time()
         try:
-            # 加上隨機時間戳記避免 CDN 舊快取
             nocache_url = f"{API_URL}?_={int(time.time() * 1000)}"
-            res = requests.get(nocache_url, headers=HEADERS, timeout=15)
+            res = requests.get(nocache_url, headers=HEADERS, timeout=(10, 15))
+            log(f"[{now_str}] HTTP 狀態碼: {res.status_code}")
             res.raise_for_status()
             data = res.json()
 
             inv_qty = data["variants"][0]["inventory_quantity"]
             sold = abs(inv_qty) if inv_qty < 0 else 0
-            now_str = get_taiwan_time()
-
             current_status["last_check"] = now_str
+            current_status["last_error"] = "無"
 
             if last_sold is None:
                 last_sold = sold
                 current_status["total_sold"] = sold
-                print(f"[{now_str}] 監控啟動，初始總銷量: {sold} 張")
-                send_discord_notify(f"🟢 **Render 雲端監控已啟動**\n時間：`{now_str}`\n目前總銷量：**{sold} 張**")
+                log(f"[{now_str}] 監控啟動成功，初始總銷量: {sold} 張")
+                send_discord_notify(
+                    f"🟢 **[{TITLE}] Render 雲端監控已啟動**\n"
+                    f"時間：`{now_str}`\n"
+                    f"目前總銷量：**{sold} 張**"
+                )
             elif sold > last_sold:
                 diff = sold - last_sold
                 last_sold = sold
                 current_status["total_sold"] = sold
-                msg = f"📈 **NMIXX 簽售銷量更新**\n時間：`{now_str}`\n新增：**+{diff} 張**\n目前總銷量：**{sold} 張**"
+                msg = f"📈 **{TITLE} 銷量更新**\n時間：`{now_str}`\n新增：**+{diff} 張**\n目前總銷量：**{sold} 張**"
                 if diff >= 20:
                     msg = "🚨 **偵測到大單！**\n" + msg
                 send_discord_notify(msg)
-                print(f"[{now_str}] 新增 +{diff} 張，總銷量: {sold} 張")
+                log(f"[{now_str}] 新增 +{diff} 張，總銷量: {sold} 張")
             else:
-                print(f"[{now_str}] 略過（回傳 {sold}，目前最高 {last_sold}）")
-
+                log(f"[{now_str}] 無新增（回傳 {sold}，目前最高 {last_sold}）")
         except Exception as e:
-            print(f"[{get_taiwan_time()}] 抓取錯誤: {e}")
-
-        # 每 15 秒檢查一次
+            err_msg = f"{type(e).__name__}: {e}"
+            current_status["last_check"] = now_str
+            current_status["last_error"] = err_msg
+            log(f"[{now_str}] 抓取錯誤 -> {err_msg}")
         time.sleep(15)
 
-# 在背景執行緒啟動監控迴圈
-threading.Thread(target=monitor_loop, daemon=True).start()
+# 確保執行緒只啟動一次
+def start_background_thread():
+    t = threading.Thread(target=monitor_loop, daemon=True)
+    t.start()
 
-# 提供給瀏覽器或 UptimeRobot 查詢與保持喚醒的網頁
+start_background_thread()
+
 @app.route("/")
 def home():
     return (
-        f"NMIXX 簽售監控運行中！\n"
+        f"{TITLE} 監控運行中！\n"
         f"目前總銷量：{current_status['total_sold']} 張\n"
-        f"最後檢查時間：{current_status['last_check']}"
+        f"最後檢查時間：{current_status['last_check']}\n"
+        f"最後錯誤訊息：{current_status['last_error']}"
     ), 200, {"Content-Type": "text/plain; charset=utf-8"}
 
 if __name__ == "__main__":
