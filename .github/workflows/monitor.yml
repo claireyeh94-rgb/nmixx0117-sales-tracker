@@ -23,7 +23,9 @@ jobs:
       - name: Install requests
         run: pip install requests
 
-      - name: Run tracker
+      - - name: Run tracker
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python tracker.py
 
       - name: Commit and push CSV
