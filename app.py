@@ -45,7 +45,7 @@ def monitor_loop():
         now_str = get_taiwan_time()
         try:
             nocache_url = f"{API_URL}?_={int(time.time() * 1000)}"
-            res = requests.get(nocache_url, headers=HEADERS, timeout=(10, 15))
+            res = requests.get(nocache_url, headers=HEADERS, timeout=(15, 30))
             log(f"[{now_str}] HTTP 狀態碼: {res.status_code}")
             res.raise_for_status()
             data = res.json()
