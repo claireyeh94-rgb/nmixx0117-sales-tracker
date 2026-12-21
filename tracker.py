@@ -36,35 +36,46 @@ def get_last_recorded_sales():
     return None
 
 def fetch_and_log(last_sold):
-    res = requests.get(API_URL, headers=HEADERS, timeout=15)
+    # 1. 加上防快取時間戳記與 Header
+    nocache_url = f"{API_URL}?_={int(time.time() * 1000)}"
+    headers = {
+        **HEADERS,
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    res = requests.get(nocache_url, headers=headers, timeout=15)
     res.raise_for_status()
     data = res.json()
 
     inv_qty = data["variants"][0]["inventory_quantity"]
     current_sold = abs(inv_qty) if inv_qty < 0 else 0
     now_str = get_taiwan_time()
-    diff = (current_sold - last_sold) if last_sold is not None else 0
 
-    file_exists = os.path.isfile(CSV_FILE)
-    if diff != 0 or not file_exists:
+    # 2. 如果是第一次抓取
+    if last_sold is None:
+        return current_sold
+
+    diff = current_sold - last_sold
+
+    # 3. 只有真的創新高才記錄與通知（直接忽略舊快取吐出的較小數字）
+    if diff > 0:
+        file_exists = os.path.isfile(CSV_FILE)
         with open(CSV_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
             if not file_exists:
                 writer.writerow(["時間", "累計總銷量", "區間新增銷量"])
             writer.writerow([now_str, current_sold, diff])
 
-        # 只有銷量有變化時才發送 Discord 通知
-        if diff > 0:
-            msg = f"📈 **NMIXX 簽售銷量更新**\n時間：`{now_str}`\n新增：**+{diff} 張**\n目前總銷量：**{current_sold} 張**"
-            # 如果單次跳動超過 20 張，特別標記一下
-            if diff >= 20:
-                msg = "🚨 **偵測到大單！**\n" + msg
-            send_discord_notify(msg)
-        elif diff < 0:
-            send_discord_notify(f"📉 **銷量減少（可能退單）**\n時間：`{now_str}`\n變化：**{diff} 張**\n目前總銷量：**{current_sold} 張**")
-
-    print(f"[{now_str}] 總銷量: {current_sold} 張 (變化: {diff:+d})")
-    return current_sold
+        msg = f"📈 **NMIXX 簽售銷量更新**\n時間：`{now_str}`\n新增：**+{diff} 張**\n目前總銷量：**{current_sold} 張**"
+        if diff >= 20:
+            msg = "🚨 **偵測到大單！**\n" + msg
+        send_discord_notify(msg)
+        print(f"[{now_str}] 總銷量: {current_sold} 張 (變化: {diff:+d})")
+        return current_sold
+    else:
+        # 沒變化或遇到舊快取回彈，維持原本的 last_sold 不動，也不發通知
+        print(f"[{now_str}] 略過（回傳 {current_sold}，目前紀錄最高 {last_sold}）")
+        return last_sold
 
 def main():
     last_sold = get_last_recorded_sales()
