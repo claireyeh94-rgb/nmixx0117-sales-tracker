@@ -1,5 +1,6 @@
 import csv
 import os
+import time
 import requests
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
@@ -25,7 +26,7 @@ def get_last_recorded_sales():
             return int(rows[-1][1])
     return None
 
-def main():
+def fetch_and_log(last_sold):
     res = requests.get(API_URL, headers=HEADERS, timeout=15)
     res.raise_for_status()
     data = res.json()
@@ -33,19 +34,30 @@ def main():
     inv_qty = data["variants"][0]["inventory_quantity"]
     current_sold = abs(inv_qty) if inv_qty < 0 else 0
     now_str = get_taiwan_time()
-
-    last_sold = get_last_recorded_sales()
     diff = (current_sold - last_sold) if last_sold is not None else 0
 
-    # 寫入 CSV（如果還沒檔案就先建標題）
     file_exists = os.path.isfile(CSV_FILE)
+    # 如果不想塞滿一堆「0 變化」的列，可以把下面 if diff != 0 打開；想每 15 秒都留紀錄就保持原樣
     with open(CSV_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         if not file_exists:
             writer.writerow(["時間", "累計總銷量", "區間新增銷量"])
-        writer.writerow([now_str, current_sold, diff])
+        if diff != 0 or not file_exists:
+            writer.writerow([now_str, current_sold, diff])
 
     print(f"[{now_str}] 總銷量: {current_sold} 張 (變化: {diff:+d})")
+    return current_sold
+
+def main():
+    last_sold = get_last_recorded_sales()
+    # 每次排程叫醒時，每 15 秒抓一次，總共跑 16 次（約 4 分鐘），然後一次存檔
+    for i in range(16):
+        try:
+            last_sold = fetch_and_log(last_sold)
+        except Exception as e:
+            print(f"抓取失敗: {e}")
+        if i < 15:
+            time.sleep(15)
 
 if __name__ == "__main__":
     main()
